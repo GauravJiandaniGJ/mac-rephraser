@@ -157,7 +157,8 @@ def rephrase_text(text: str, screenshot: str | None = None) -> str:
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": build_user_content(clean_text, screenshot)},
             ],
-            temperature=0.3,  # Lower temperature for more consistent output
+            # Lower temperature for more consistent output, lowest when it must follow a screenshot
+            temperature=0 if screenshot else 0.3,
             max_completion_tokens=2048,
             reasoning_effort="none",  # Faster, and required for temperature to be allowed
         )

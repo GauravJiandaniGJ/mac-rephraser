@@ -339,8 +339,10 @@ class TestRephraseScreenshot:
         """The screenshot should be sent next to the text, as an image"""
         from config import SCREENSHOT_PROMPT
 
-        system, user = send("hello world", "aW1hZ2U=")["messages"]
+        request = send("hello world", "aW1hZ2U=")
+        system, user = request["messages"]
 
+        assert request["temperature"] == 0, "Context was often ignored at higher values"
         assert SCREENSHOT_PROMPT in system["content"]
         assert user["content"][0] == {"type": "text", "text": "<text>\nhello world\n</text>"}
         assert user["content"][1]["type"] == "image_url"
