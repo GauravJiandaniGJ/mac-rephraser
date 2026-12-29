@@ -20,7 +20,7 @@ class TestIntegration:
         from config import set_model, set_tone
 
         # Set config
-        set_model("gpt-4o-mini")
+        set_model("gpt-6-luna")
         set_tone("professional")
 
         # Mock API key
@@ -41,7 +41,7 @@ class TestIntegration:
 
         # Verify correct model was used
         call_args = mock_client.chat.completions.create.call_args
-        assert call_args.kwargs["model"] == "gpt-4o-mini"
+        assert call_args.kwargs["model"] == "gpt-6-luna"
 
     def test_inline_override_takes_precedence(self, monkeypatch, temp_config):
         """Inline prefix should override default tone"""

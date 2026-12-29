@@ -53,7 +53,8 @@ Write → Select → Ctrl+Option+R → Send
 ## Features
 
 - 🌍 **Works everywhere** - Slack, email, browser, any Mac app
-- ⚡ **Fast** - Uses GPT-4o-mini by default (~0.5s response)
+- ⚡ **Fast** - Uses gpt-6-luna, usually a few seconds from hotkey to pasted text
+- 📸 **Screenshot context** - Add Shift to the hotkey and the AI sees the conversation you're replying to
 - 🎨 **Multiple tones** - Professional, concise, friendly, or just fix grammar
 - 🔐 **Secure** - API key stored in macOS Keychain (not in files)
 - 📝 **Inline overrides** - Prefix with `formal:` or `concise:` for quick tone changes
@@ -109,6 +110,16 @@ python rephrase.py
 3. Wait for notification (~1 second)
 4. Text is replaced with the rephrased version ✨
 
+### Rephrase with a Screenshot
+
+Press **Ctrl+Option+Shift+R** instead (press R last). The app takes a screenshot of your main display and sends it with your text, so the AI knows what "it" or "this" refers to and how formal the conversation is.
+
+**Example:** a colleague asks "Is the login bug fixed?" and you select `yes done will go live tmrw` → "Yes, the login bug is fixed and will go live tomorrow."
+
+It improves your message only. It does not write a reply for you.
+
+> 🔒 The whole main display is sent to OpenAI, including anything else visible on it. The screenshot is deleted from your Mac right away and is never written to the logs. The regular hotkey never takes a screenshot.
+
 ### Inline Tone Overrides
 
 Prefix your text to change the tone on-the-fly:
@@ -126,7 +137,7 @@ Prefix your text to change the tone on-the-fly:
 
 Click **R✎** in menubar:
 
-- **Model** - Switch between `gpt-4o-mini` (fast) and `gpt-4o` (smarter)
+- **Model** - Shows the OpenAI model in use (`gpt-6-luna`)
 - **Default Tone** - Set your preferred style
 - **Test Rephrase** - Verify setup works
 - **View Logs** - Debug issues
@@ -141,6 +152,7 @@ The app needs these permissions to work (it reads keypresses and simulates copy/
 |------------|----------------|
 | **Accessibility** | System Settings → Privacy & Security → Accessibility → Enable Terminal |
 | **Input Monitoring** | System Settings → Privacy & Security → Input Monitoring → Enable Terminal |
+| **Screen Recording** (only for Ctrl+Option+Shift+R) | System Settings → Privacy & Security → Screen & System Audio Recording → Enable Terminal |
 
 > ⚠️ Restart the app after granting permissions
 
@@ -152,7 +164,7 @@ Settings stored in `~/.config/rephrase/config.json`:
 
 ```json
 {
-  "model": "gpt-4o-mini",
+  "model": "gpt-6-luna",
   "tone": "rephrase"
 }
 ```
@@ -168,9 +180,10 @@ API key stored securely in **macOS Keychain** (not in any file).
 | Hotkey doesn't work | Grant Input Monitoring permission, restart app |
 | "No text selected" | Grant Accessibility permission, restart app |
 | "API key not set" | Click menubar → Set API Key |
-| "This process is not trusted!" | Grant both permissions above |
+| "This process is not trusted!" | Grant Accessibility and Input Monitoring |
+| "Rephrasing without screenshot" | Grant Screen Recording permission, restart app |
 
-**View logs:** Click menubar → View Logs (or check `~/.config/rephrase/logs/`)
+**View logs:** Click menubar → View Logs (or check `~/Library/Logs/Rephrase/`). Logs older than 30 days are deleted automatically.
 
 ---
 
@@ -182,6 +195,7 @@ mac-rephraser/
 ├── config.py            # Settings management
 ├── api.py               # OpenAI integration
 ├── clipboard_helper.py  # Copy/paste simulation
+├── screenshot_helper.py # Screenshot capture
 ├── keychain_helper.py   # Secure API key storage
 ├── logger.py            # Debug logging
 ├── requirements.txt     # Dependencies

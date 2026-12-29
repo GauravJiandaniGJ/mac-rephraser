@@ -12,17 +12,16 @@ class TestConfig:
         """Default config should have expected values"""
         from config import DEFAULT_CONFIG
 
-        assert DEFAULT_CONFIG["model"] == "gpt-4o-mini"
+        assert DEFAULT_CONFIG["model"] == "gpt-6-luna"
         assert DEFAULT_CONFIG["tone"] == "rephrase"
         assert DEFAULT_CONFIG["seniority"] == "none"
 
     def test_models_available(self):
-        """Should have at least 2 models available"""
-        from config import MODELS
+        """Default model should be available"""
+        from config import DEFAULT_CONFIG, MODELS
 
-        assert "gpt-4o-mini" in MODELS
-        assert "gpt-4o" in MODELS
-        assert len(MODELS) >= 2
+        assert "gpt-6-luna" in MODELS
+        assert DEFAULT_CONFIG["model"] in MODELS
 
     def test_tones_available(self):
         """Should have all expected tones"""
@@ -88,7 +87,7 @@ class TestConfig:
         from config import load_config
 
         config = load_config()
-        assert config["model"] == "gpt-4o-mini"
+        assert config["model"] == "gpt-6-luna"
         assert config["tone"] == "rephrase"
 
     def test_save_and_load_config(self, temp_config):
@@ -96,22 +95,40 @@ class TestConfig:
         from config import load_config, save_config
 
         # Save custom config
-        save_config({"model": "gpt-4o", "tone": "professional"})
+        save_config({"model": "gpt-6-luna", "tone": "professional"})
 
         # Load and verify
         config = load_config()
-        assert config["model"] == "gpt-4o"
+        assert config["model"] == "gpt-6-luna"
         assert config["tone"] == "professional"
 
-    def test_set_and_get_model(self, temp_config):
+    def test_set_and_get_model(self, temp_config, monkeypatch):
         """set_model and get_model should work correctly"""
-        from config import get_model, set_model
+        from config import MODELS, get_model, set_model
 
-        set_model("gpt-4o")
-        assert get_model() == "gpt-4o"
+        monkeypatch.setitem(MODELS, "other-model", "Other model")
 
-        set_model("gpt-4o-mini")
-        assert get_model() == "gpt-4o-mini"
+        set_model("other-model")
+        assert get_model() == "other-model"
+
+        set_model("gpt-6-luna")
+        assert get_model() == "gpt-6-luna"
+
+    @pytest.mark.parametrize("old_model", ["gpt-4o-mini", "gpt-4o"])
+    def test_retired_model_moves_to_default(self, temp_config, old_model):
+        """A saved model that no longer exists should be replaced, keeping other settings"""
+        from config import get_model, load_config, save_config, set_tone
+
+        save_config({"model": old_model, "tone": "grammar", "seniority": "senior"})
+
+        assert get_model() == "gpt-6-luna"
+        assert load_config() == {
+            "model": "gpt-6-luna", "tone": "grammar", "seniority": "senior"
+        }
+
+        # The next settings change should save the new model
+        set_tone("concise")
+        assert old_model not in (temp_config / "config.json").read_text()
 
     def test_set_and_get_tone(self, temp_config):
         """set_tone and get_tone should work correctly"""

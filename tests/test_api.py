@@ -92,10 +92,11 @@ class TestAPI:
     def test_rephrase_text_uses_correct_model(self, monkeypatch, temp_config):
         """Should use the model from config"""
         from api import rephrase_text
-        from config import set_model
+        from config import MODELS, set_model
 
         monkeypatch.setattr("api.get_api_key", lambda: "fake-key")
-        set_model("gpt-4o")
+        monkeypatch.setitem(MODELS, "other-model", "Other model")
+        set_model("other-model")
 
         mock_response = MagicMock()
         mock_response.choices = [MagicMock()]
@@ -108,7 +109,7 @@ class TestAPI:
             rephrase_text("test")
 
         call_args = mock_client.chat.completions.create.call_args
-        assert call_args.kwargs["model"] == "gpt-4o"
+        assert call_args.kwargs["model"] == "other-model"
 
 
 class TestBuildSystemPrompt:
@@ -293,3 +294,112 @@ class TestRephraseSeniorityAndContext:
         assert user_message == "defer this to next sprint"
 
         assert result == "Professional result"
+
+
+class TestRephraseScreenshot:
+    """Tests for sending a screenshot as context"""
+
+    @pytest.fixture(autouse=True)
+    def reset_client(self, reset_api_client):
+        """Reset the cached OpenAI client before each test"""
+        pass
+
+    @pytest.fixture
+    def send(self, monkeypatch, temp_config, mock_openai_response):
+        """Call rephrase_text with a mocked client and return the request sent."""
+        from api import rephrase_text
+
+        monkeypatch.setattr("api.get_api_key", lambda: "fake-key")
+        mock_client = MagicMock()
+        mock_client.chat.completions.create.return_value = mock_openai_response
+
+        def _send(*args):
+            with patch("api.OpenAI", return_value=mock_client):
+                rephrase_text(*args)
+            return mock_client.chat.completions.create.call_args.kwargs
+
+        return _send
+
+    def test_request_without_screenshot(self, send):
+        """The plain request should stay text only, with settings the model accepts"""
+        from config import TONES
+
+        assert send("hello world") == {
+            "model": "gpt-6-luna",
+            "messages": [
+                {"role": "system", "content": TONES["rephrase"]["prompt"]},
+                {"role": "user", "content": "hello world"},
+            ],
+            "temperature": 0.3,
+            "max_completion_tokens": 2048,
+            "reasoning_effort": "none",
+        }
+
+    def test_request_with_screenshot(self, send):
+        """The screenshot should be sent next to the text, as an image"""
+        from config import SCREENSHOT_PROMPT
+
+        system, user = send("hello world", "aW1hZ2U=")["messages"]
+
+        assert SCREENSHOT_PROMPT in system["content"]
+        assert user["content"][0] == {"type": "text", "text": "<text>\nhello world\n</text>"}
+        assert user["content"][1]["type"] == "image_url"
+        assert user["content"][1]["image_url"]["url"] == "data:image/jpeg;base64,aW1hZ2U="
+        assert len(user["content"]) == 2
+
+    def test_screenshot_works_with_context_and_tone_prefix(self, send):
+        """[context] and tone prefixes should still be parsed out of the text"""
+        from config import SCREENSHOT_PROMPT, TONES, set_seniority
+
+        set_seniority("senior")
+        system, user = send("[client call] formal: fix this", "aW1hZ2U=")["messages"]
+
+        assert user["content"][0]["text"] == "<text>\nfix this\n</text>"
+        prompt = system["content"]
+        assert (
+            prompt.index("senior engineer")
+            < prompt.index(TONES["professional"]["prompt"])
+            < prompt.index("Context: client call")
+            < prompt.index(SCREENSHOT_PROMPT)
+        )
+
+    def test_empty_text_with_screenshot_is_rejected(self, send):
+        """A screenshot alone is not enough to rephrase"""
+        from api import RephraseError
+
+        with pytest.raises(RephraseError, match="No text to rephrase"):
+            send("   ", "aW1hZ2U=")
+
+    @pytest.mark.parametrize("response,expected", [
+        ("<text>\nYes, it is fixed.\n</text>", "Yes, it is fixed."),
+        ("  <text>Yes, it is fixed.</text>\n", "Yes, it is fixed."),
+        ("Yes, it is fixed.", "Yes, it is fixed."),
+        ("Use the <text> tag here.", "Use the <text> tag here."),
+    ])
+    def test_our_tags_are_never_pasted(
+        self, monkeypatch, temp_config, mock_openai_response, response, expected
+    ):
+        """Tags we add around the text should be removed if the AI repeats them"""
+        from api import rephrase_text
+
+        monkeypatch.setattr("api.get_api_key", lambda: "fake-key")
+        mock_openai_response.choices[0].message.content = response
+        mock_client = MagicMock()
+        mock_client.chat.completions.create.return_value = mock_openai_response
+
+        with patch("api.OpenAI", return_value=mock_client):
+            assert rephrase_text("yes fixed", "aW1hZ2U=") == expected
+
+    def test_users_own_tags_are_kept_without_screenshot(
+        self, monkeypatch, temp_config, mock_openai_response
+    ):
+        """The regular hotkey adds no tags, so it must not remove any"""
+        from api import rephrase_text
+
+        monkeypatch.setattr("api.get_api_key", lambda: "fake-key")
+        mock_openai_response.choices[0].message.content = "<text>Hello</text>"
+        mock_client = MagicMock()
+        mock_client.chat.completions.create.return_value = mock_openai_response
+
+        with patch("api.OpenAI", return_value=mock_client):
+            assert rephrase_text("<text>helo</text>") == "<text>Hello</text>"

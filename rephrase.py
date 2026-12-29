@@ -2,7 +2,8 @@
 """
 Rephrase - Mac-wide text rephrasing with OpenAI.
 
-Select text anywhere, press Cmd+Option+R, get it rephrased.
+Select text anywhere, press Ctrl+Option+R, get it rephrased.
+Add Shift (Ctrl+Option+Shift+R) to send a screenshot as context.
 """
 
 import subprocess
@@ -27,8 +28,13 @@ from config import (
     reload_config,
 )
 from keychain_helper import get_api_key, set_api_key
-from logger import log, LOG_DIR
+from logger import log, LOG_DIR, cleanup_old_logs
+from screenshot_helper import capture_screenshot
 from usage_stats import get_stats_summary, record_rephrase
+
+# Characters the R key can produce: Option gives '®' and Option+Shift gives '‰' on macOS
+R_KEYS = {"r", "R", "®", "‰"}
+SHIFT_KEYS = {"Key.shift", "Key.shift_r"}
 
 
 def notify(title: str, message: str = "", sound: bool = False):
@@ -63,9 +69,12 @@ class RephraseApp(rumps.App):
         )
         
         self.is_processing = False
+        deleted_logs = cleanup_old_logs()
+        if deleted_logs:
+            log.info(f"Removed {deleted_logs} old log files")
         self.setup_menu()
         self.start_hotkey_listener()
-        log.info("App initialized. Hotkey: Ctrl+Option+R")
+        log.info("App initialized. Hotkeys: Ctrl+Option+R, Ctrl+Option+Shift+R (with screenshot)")
     
     def setup_menu(self):
         """Build the menubar menu."""
@@ -137,6 +146,7 @@ class RephraseApp(rumps.App):
             rumps.MenuItem("Test Rephrase", callback=self.test_rephrase),
             rumps.MenuItem("View Logs", callback=self.open_logs),
             rumps.MenuItem("Hotkey: ⌃⌥R", callback=None),
+            rumps.MenuItem("With screenshot: ⌃⌥⇧R", callback=None),
             None,  # Separator
             rumps.MenuItem("Quit", callback=self.quit_app),
         ]
@@ -219,7 +229,7 @@ class RephraseApp(rumps.App):
         config = reload_config()
 
         # Update model checkmarks
-        current_model = config.get("model", "gpt-4o-mini")
+        current_model = config.get("model", "gpt-6-luna")
         for model_key, item in self.model_menu.items():
             item.state = 1 if model_key == current_model else 0
 
@@ -280,7 +290,7 @@ class RephraseApp(rumps.App):
         DEBOUNCE_SECONDS = 1.0
         last_triggered = [0.0]  # Use list to allow modification in nested function
 
-        def on_hotkey():
+        def on_hotkey(with_screenshot: bool):
             current_time = time_module.time()
 
             # Debounce check - ignore if triggered too recently
@@ -297,7 +307,9 @@ class RephraseApp(rumps.App):
                 # Small delay to let user release keys before we simulate Cmd+C
                 time_module.sleep(0.3)
                 # Run in thread to not block the listener
-                threading.Thread(target=self.do_rephrase, daemon=True).start()
+                threading.Thread(
+                    target=self.do_rephrase, args=(with_screenshot,), daemon=True
+                ).start()
             else:
                 log.debug("Already processing, ignoring hotkey")
 
@@ -312,16 +324,16 @@ class RephraseApp(rumps.App):
 
             self.pressed_keys.add(key_name)
 
-            # Check for our combo: Ctrl + Option + R
-            # Note: Option+R produces '®' on macOS, so we check for both
+            # Check for our combo: Ctrl + Option + R, plus Shift to add a screenshot
             held = self.pressed_keys
             has_ctrl = 'Key.ctrl' in held or 'Key.ctrl_r' in held
             has_alt = 'Key.alt' in held or 'Key.alt_r' in held
-            has_r = 'r' in held or '®' in held
+            has_shift = bool(SHIFT_KEYS & held)
+            has_r = bool(R_KEYS & held)
 
             if has_ctrl and has_alt and has_r:
-                log.info("Hotkey Ctrl+Option+R detected!")
-                on_hotkey()
+                log.info(f"Hotkey Ctrl+Option+{'Shift+' if has_shift else ''}R detected!")
+                on_hotkey(with_screenshot=has_shift)
 
         def on_release(key):
             try:
@@ -329,14 +341,21 @@ class RephraseApp(rumps.App):
             except:
                 key_name = str(key)
 
-            self.pressed_keys.discard(key_name)
+            if key_name in R_KEYS:
+                # R can be released as a different character than it was pressed as
+                self.pressed_keys -= R_KEYS
+            elif key_name in SHIFT_KEYS:
+                # pynput reports a Shift release only once neither Shift is held
+                self.pressed_keys -= SHIFT_KEYS
+            else:
+                self.pressed_keys.discard(key_name)
 
         self.listener = keyboard.Listener(on_press=on_press, on_release=on_release)
         self.listener.start()
         log.debug("Hotkey listener started")
     
-    def do_rephrase(self):
-        """Main rephrase workflow."""
+    def do_rephrase(self, with_screenshot: bool = False):
+        """Main rephrase workflow. Optionally sends a screenshot as context."""
         if self.is_processing:
             return
         
@@ -346,6 +365,12 @@ class RephraseApp(rumps.App):
         log.info("Starting rephrase workflow...")
         
         try:
+            # Take the screenshot first, before any of our notifications are on screen
+            screenshot = None
+            if with_screenshot:
+                log.debug("Capturing screenshot...")
+                screenshot = capture_screenshot()
+
             # Step 1: Get selected text
             log.debug("Getting selected text...")
             selected_text = get_selected_text()
@@ -359,8 +384,13 @@ class RephraseApp(rumps.App):
             
             # Step 2: Call API
             log.debug("Calling OpenAI API...")
-            notify("Rephrase", "Rephrasing...")
-            rephrased = rephrase_text(selected_text)
+            if screenshot:
+                notify("Rephrase", "Rephrasing with screenshot...")
+            elif with_screenshot:
+                notify("Rephrase", "Rephrasing without screenshot. Check Screen Recording permission.")
+            else:
+                notify("Rephrase", "Rephrasing...")
+            rephrased = rephrase_text(selected_text, screenshot)
             log.info(f"Rephrased ({len(rephrased)} chars): {rephrased[:50]}...")
             
             # Step 3: Paste result

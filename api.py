@@ -3,6 +3,7 @@
 from openai import OpenAI
 
 from config import (
+    SCREENSHOT_PROMPT,
     TONES,
     SENIORITY_LEVELS,
     get_model,
@@ -64,11 +65,16 @@ def reset_client() -> None:
     _client_api_key = None
 
 
-def build_system_prompt(tone_key: str, seniority_key: str, context: str | None) -> str:
+def build_system_prompt(
+    tone_key: str,
+    seniority_key: str,
+    context: str | None,
+    has_screenshot: bool = False,
+) -> str:
     """
     Build the system prompt by combining tone, seniority modifier, and context.
 
-    Order: Seniority modifier → Tone prompt → Context
+    Order: Seniority modifier → Tone prompt → Context → Screenshot prompt
     """
     tone_config = TONES.get(tone_key, TONES["rephrase"])
     seniority_config = SENIORITY_LEVELS.get(seniority_key, SENIORITY_LEVELS["none"])
@@ -85,12 +91,34 @@ def build_system_prompt(tone_key: str, seniority_key: str, context: str | None) 
     if context:
         prompt = f"{prompt}\n\nContext: {context}"
 
+    # Append screenshot instructions if one is sent
+    if has_screenshot:
+        prompt = f"{prompt}\n\n{SCREENSHOT_PROMPT}"
+
     return prompt
 
 
-def rephrase_text(text: str) -> str:
+def build_user_content(text: str, screenshot: str | None) -> str | list[dict]:
+    """
+    Build the user message: plain text, or text plus a base64 JPEG screenshot.
+    With a screenshot, the text is tagged so other text on screen is not edited instead.
+    """
+    if not screenshot:
+        return text
+
+    return [
+        {"type": "text", "text": f"<text>\n{text}\n</text>"},
+        {
+            "type": "image_url",
+            "image_url": {"url": f"data:image/jpeg;base64,{screenshot}", "detail": "high"},
+        },
+    ]
+
+
+def rephrase_text(text: str, screenshot: str | None = None) -> str:
     """
     Rephrase the given text using OpenAI API.
+    An optional base64 JPEG screenshot gives the AI context.
 
     Processing order:
     1. Parse context from [brackets]
@@ -116,10 +144,10 @@ def rephrase_text(text: str) -> str:
     seniority_key = get_seniority()
 
     # Step 4: Build combined system prompt
-    system_prompt = build_system_prompt(tone_key, seniority_key, context)
+    system_prompt = build_system_prompt(tone_key, seniority_key, context, bool(screenshot))
     model = get_model()
 
-    log.debug(f"Rephrasing with tone={tone_key}, seniority={seniority_key}, context={context}")
+    log.debug(f"Rephrasing with tone={tone_key}, seniority={seniority_key}, context={context}, screenshot={bool(screenshot)}")
 
     try:
         client = get_client()
@@ -127,17 +155,22 @@ def rephrase_text(text: str) -> str:
             model=model,
             messages=[
                 {"role": "system", "content": system_prompt},
-                {"role": "user", "content": clean_text},
+                {"role": "user", "content": build_user_content(clean_text, screenshot)},
             ],
             temperature=0.3,  # Lower temperature for more consistent output
-            max_tokens=2048,
+            max_completion_tokens=2048,
+            reasoning_effort="none",  # Faster, and required for temperature to be allowed
         )
         
         result = response.choices[0].message.content
         if not result:
             raise RephraseError("Empty response from API")
         
-        return result.strip()
+        result = result.strip()
+        if screenshot:
+            # Remove the tags from build_user_content if the AI repeated them
+            result = result.removeprefix("<text>").removesuffix("</text>").strip()
+        return result
     
     except Exception as e:
         error_msg = str(e)
